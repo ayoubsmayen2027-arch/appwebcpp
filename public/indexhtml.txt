@@ -1,0 +1,201 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Perl Chat</title>
+
+<style>
+body{font-family:Arial;background:#f1f5f9;padding:25px}
+.container{max-width:900px;margin:auto;background:white;padding:20px;border-radius:14px}
+.row{display:flex;gap:8px;margin:10px 0}
+input{padding:12px;flex:1;min-width:0}
+button{padding:12px;background:#2563eb;color:white;border:0;cursor:pointer}
+#messages{height:350px;overflow:auto;background:#f8fafc;padding:12px;border:1px solid #ddd}
+.msg{padding:8px;margin:5px 0;background:white;border-radius:7px}
+.system{color:#64748b}
+.notification{background:#ede9fe;border-left:4px solid #7c3aed}
+.name{font-weight:bold;color:#2563eb}
+.layout{display:grid;grid-template-columns:1fr 180px;gap:12px}
+@media(max-width:650px){.layout{grid-template-columns:1fr}}
+</style>
+</head>
+
+<body>
+<div class="container">
+
+<h1>💬 Perl WebSocket Chat</h1>
+
+<div class="row">
+<input id="username" placeholder="Nickname" maxlength="24">
+<button id="connect">Connect</button>
+<button id="disconnect">Disconnect</button>
+</div>
+
+<p>Status: <span id="status">Disconnected</span></p>
+
+<div class="layout">
+<div>
+<div id="messages"></div>
+
+<form id="chatForm" class="row">
+<input id="message" placeholder="Message..." maxlength="500">
+<button>Send</button>
+</form>
+
+<div class="row">
+<input id="notice" placeholder="Notification message">
+<button id="sendNotice">Notify all</button>
+</div>
+</div>
+
+<div>
+<h3>Online users</h3>
+<ul id="users"></ul>
+</div>
+</div>
+
+</div>
+
+<script>
+let ws;
+
+const $ = id => document.getElementById(id);
+
+function addMessage(text, type="system", name="", time="") {
+    const div = document.createElement("div");
+    div.className = "msg " + type;
+
+    if(name) {
+        const strong = document.createElement("strong");
+        strong.className = "name";
+        strong.textContent = name + ": ";
+        div.appendChild(strong);
+    }
+
+    const span = document.createElement("span");
+    span.textContent = text;
+    div.appendChild(span);
+
+    if(time) {
+        const small = document.createElement("small");
+        small.textContent = " " + time;
+        div.appendChild(small);
+    }
+
+    $("messages").appendChild(div);
+    $("messages").scrollTop = $("messages").scrollHeight;
+}
+
+// ================= CONNECT =================
+function connectWS() {
+    if(ws && ws.readyState === WebSocket.OPEN) return;
+
+    const protocol = location.protocol === "https:" ? "wss:" : "ws:";
+
+    ws = new WebSocket(
+        protocol + "//" + location.hostname + ":8080/"
+    );
+
+    ws.onopen = () => {
+        $("status").textContent = "Connected";
+
+        ws.send(JSON.stringify({
+            type: "join",
+            name: $("username").value || "Guest"
+        }));
+    };
+
+    ws.onmessage = event => {
+        const data = JSON.parse(event.data);
+
+        if(data.type === "chat") {
+            addMessage(data.message, "", data.name, data.time);
+        }
+
+        if(data.type === "system") {
+            addMessage(data.message);
+        }
+
+        if(data.type === "notification") {
+            addMessage("🔔 " + data.message, "notification", "", data.time);
+
+            // Browser alert
+            alert("Notification: " + data.message);
+        }
+
+        if(data.type === "history") {
+            $("messages").replaceChildren();
+
+            data.messages.forEach(m =>
+                addMessage(m.message, "", m.name, m.time)
+            );
+        }
+
+        if(data.type === "users") {
+            const ul = $("users");
+            ul.replaceChildren();
+
+            data.users.forEach(name => {
+                const li = document.createElement("li");
+                li.textContent = name;
+                ul.appendChild(li);
+            });
+        }
+    };
+
+    ws.onclose = () => $("status").textContent = "Disconnected";
+    ws.onerror = () => addMessage("WebSocket error");
+}
+
+function disconnectWS() {
+    if(ws) ws.close();
+}
+
+$("connect").onclick = connectWS;
+$("disconnect").onclick = disconnectWS;
+
+// ================= CHAT AJAX / WS =================
+$("chatForm").addEventListener("submit", event => {
+    event.preventDefault();
+
+    const message = $("message").value.trim();
+
+    if(!message) return;
+
+    if(!ws || ws.readyState !== WebSocket.OPEN) {
+        alert("Connect first");
+        return;
+    }
+
+    ws.send(JSON.stringify({
+        type: "chat",
+        message
+    }));
+
+    $("message").value = "";
+});
+
+// ================= NOTIFICATIONS =================
+$("sendNotice").onclick = () => {
+    const message = $("notice").value.trim();
+
+    if(!message) return;
+
+    if(!ws || ws.readyState !== WebSocket.OPEN) {
+        alert("Connect first");
+        return;
+    }
+
+    ws.send(JSON.stringify({
+        type: "notify",
+        message
+    }));
+
+    $("notice").value = "";
+};
+</script>
+
+</body>
+</html>

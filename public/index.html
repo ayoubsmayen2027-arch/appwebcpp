@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Perl WebSocket Chat</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <style>
+    :root { color-scheme: light; }
+    body { background: #f3f5f9; }
+    .app { max-width: 1120px; margin: 28px auto; padding: 0 14px; }
+    .chat-card { height: min(78vh, 760px); min-height: 520px; border: 0; border-radius: 18px; overflow: hidden; box-shadow: 0 12px 36px #17203312; }
+    .chat-main { min-width: 0; display: flex; flex-direction: column; height: 100%; }
+    .messages { flex: 1; overflow-y: auto; padding: 22px; }
+    .msg { margin: 0 0 14px; max-width: 85%; }
+    .msg .bubble { background: #fff; border: 1px solid #e7eaf0; padding: 10px 14px; border-radius: 14px; overflow-wrap: anywhere; }
+    .msg.mine { margin-left: auto; }
+    .msg.mine .bubble { background: #e7f0ff; border-color: #d5e5ff; }
+    .msg .meta { font-size: 12px; color: #7b8494; margin: 0 4px 4px; }
+    .sidebar { width: 245px; background: #fafbfc; border-left: 1px solid #edf0f4; padding: 20px; }
+    .user-pill { padding: 8px 10px; border-radius: 9px; background: #fff; margin-bottom: 7px; border: 1px solid #edf0f4; overflow-wrap: anywhere; }
+    #statusDot { display:inline-block; width:9px;height:9px;border-radius:50%;background:#dc3545;margin-right:7px; }
+    #statusDot.online { background:#198754; }
+    .system-line { text-align:center; color:#8992a1; font-size:13px; margin:12px 0; }
+    .notification-toast { position: fixed; right: 18px; bottom: 18px; z-index: 1080; max-width: 340px; }
+    body.dark { background:#121722;color:#e9edf5; }
+    body.dark .chat-card, body.dark .sidebar, body.dark .messages { background:#1b2230;color:#e9edf5; }
+    body.dark .sidebar { border-color:#30394b; }
+    body.dark .user-pill, body.dark .msg .bubble { background:#252e40;color:#e9edf5;border-color:#364158; }
+    body.dark .msg.mine .bubble { background:#263d60;border-color:#365783; }
+    body.dark .chat-header, body.dark .composer { background:#20283a!important;border-color:#30394b!important; }
+    body.dark .form-control { background:#151c29;color:#e9edf5;border-color:#3b465d; }
+    body.dark .form-control::placeholder { color:#9aa5b8; }
+    @media (max-width: 767px) {
+      .chat-card { height: 78vh; min-height: 480px; }
+      .sidebar { display:none; }
+      .app { margin:12px auto; }
+    }
+  </style>
+</head>
+<body>
+<div class="app">
+  <div class="d-flex align-items-center justify-content-between mb-3">
+    <div>
+      <h3 class="mb-1">💬  Chat</h3>
+      <div class="small text-secondary"><span id="statusDot"></span><span id="statusText">Connecting…</span></div>
+    </div>
+    <div class="d-flex gap-2">
+      <button id="notifyBtn" class="btn btn-outline-primary btn-sm" type="button">Notify</button>
+      <button id="themeBtn" class="btn btn-outline-secondary btn-sm" type="button">🌙 Theme</button>
+    </div>
+  </div>
+
+  <div class="card chat-card">
+    <div class="d-flex h-100">
+      <section class="chat-main flex-grow-1">
+        <div class="chat-header bg-white border-bottom px-3 py-3 d-flex justify-content-between align-items-center">
+          <strong>Room: General</strong><span class="badge text-bg-primary" id="userCount">0 online</span>
+        </div>
+        <div id="messages" class="messages" aria-live="polite">
+          <div class="system-line">Connecting to chat server…</div>
+        </div>
+        <form id="chatForm" class="composer bg-white border-top p-3 d-flex gap-2">
+          <input id="messageInput" class="form-control" maxlength="500" placeholder="Write a message…" autocomplete="off" required>
+          <button class="btn btn-primary" type="submit">Send</button>
+        </form>
+      </section>
+      <aside class="sidebar">
+        <h6 class="mb-3">Online users</h6>
+        <div id="users"><div class="text-secondary small">Waiting…</div></div>
+        <hr>
+        <div class="small text-secondary">Connected as</div>
+        <div id="myName" class="fw-semibold text-break">Guest</div>
+        <button id="changeName" class="btn btn-outline-secondary btn-sm mt-2 w-100" type="button">Change username</button>
+      </aside>
+    </div>
+  </div>
+</div>
+
+<!-- Nickname modal -->
+<div class="modal fade" id="nameModal" tabindex="-1" aria-labelledby="nameModalLabel" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <form class="modal-content" id="nameForm">
+      <div class="modal-header"><h5 class="modal-title" id="nameModalLabel">Choose a username </h5></div>
+      <div class="modal-body">
+        <label for="nameInput" class="form-label">Username </label>
+        <input id="nameInput" class="form-control" maxlength="24" required placeholder="e.g. Ayoub">
+      </div>
+      <div class="modal-footer"><button class="btn btn-primary" type="submit">Join chat</button></div>
+    </form>
+  </div>
+</div>
+
+<!-- Notification modal -->
+<div class="modal fade" id="notifyModal" tabindex="-1" aria-labelledby="notifyModalLabel" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <form class="modal-content" id="notifyForm">
+      <div class="modal-header"><h5 class="modal-title" id="notifyModalLabel">Send notification</h5><button class="btn-close" data-bs-dismiss="modal" type="button"></button></div>
+      <div class="modal-body"><label for="notifyInput" class="form-label">Notification message</label><input id="notifyInput" class="form-control" maxlength="300" required></div>
+      <div class="modal-footer"><button class="btn btn-primary" type="submit">Broadcast</button></div>
+    </form>
+  </div>
+</div>
+
+<div class="toast notification-toast" id="notificationToast" role="status" aria-live="polite">
+  <div class="toast-header"><strong class="me-auto">🔔 Notification</strong><button class="btn-close" data-bs-dismiss="toast" type="button"></button></div>
+  <div class="toast-body" id="toastText"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+(() => {
+  "use strict";
+
+  const WS_URL = (location.protocol === "https:" ? "wss://" : "ws://") + location.hostname + ":8089";
+  const $ = (id) => document.getElementById(id);
+
+  const messagesEl = $("messages");
+  const usersEl = $("users");
+  const statusDot = $("statusDot");
+  const statusText = $("statusText");
+  const userCount = $("userCount");
+
+  let ws = null;
+  let reconnectTimer = null;
+  let reconnectDelay = 1000;
+  let joined = false;
+  let nickname = localStorage.getItem("chat.nickname") || "";
+  let nameModal = new bootstrap.Modal($("nameModal"), {backdrop:"static", keyboard:false});
+  let notifyModal = new bootstrap.Modal($("notifyModal"));
+  let toast = new bootstrap.Toast($("notificationToast"), {delay:5000});
+
+  function setStatus(online, text) {
+    statusDot.classList.toggle("online", online);
+    statusText.textContent = text;
+  }
+
+  function addSystem(text) {
+    const div = document.createElement("div");
+    div.className = "system-line";
+    div.textContent = text;
+    messagesEl.appendChild(div);
+    scrollBottom();
+  }
+
+  function addMessage(name, message, time, mine=false) {
+    const wrap = document.createElement("div");
+    wrap.className = "msg" + (mine ? " mine" : "");
+
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    meta.textContent = `${name || "Guest"} · ${time || ""}`;
+
+    const bubble = document.createElement("div");
+    bubble.className = "bubble";
+    bubble.textContent = message; // safe: never inject HTML
+
+    wrap.append(meta, bubble);
+    messagesEl.appendChild(wrap);
+    scrollBottom();
+  }
+
+  function scrollBottom() {
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
+  function send(data) {
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      addSystem("Not connected. Please wait for reconnection.");
+      return false;
+    }
+    ws.send(JSON.stringify(data));
+    return true;
+  }
+
+  function renderUsers(list) {
+    usersEl.replaceChildren();
+    const names = Array.isArray(list) ? list : [];
+    userCount.textContent = `${names.length} online`;
+
+    names.forEach(name => {
+      const item = document.createElement("div");
+      item.className = "user-pill";
+      item.textContent = "🟢 " + name;
+      usersEl.appendChild(item);
+    });
+
+    if (!names.length) {
+      const empty = document.createElement("div");
+      empty.className = "small text-secondary";
+      empty.textContent = "No users online";
+      usersEl.appendChild(empty);
+    }
+  }
+
+  function connect() {
+    clearTimeout(reconnectTimer);
+    setStatus(false, "Connecting…");
+
+    try {
+      ws = new WebSocket(WS_URL);
+    } catch (err) {
+      scheduleReconnect();
+      return;
+    }
+
+    ws.addEventListener("open", () => {
+      reconnectDelay = 1000;
+      joined = false;
+      setStatus(true, "Connected");
+      if (nickname) join(nickname);
+      else nameModal.show();
+    });
+
+    ws.addEventListener("message", event => {
+      let data;
+      try { data = JSON.parse(event.data); } catch { return; }
+
+      switch (data.type) {
+        case "history":
+          messagesEl.replaceChildren();
+          (Array.isArray(data.messages) ? data.messages : []).forEach(m =>
+            addMessage(m.name, m.message, m.time, m.name === nickname)
+          );
+          break;
+        case "users":
+          renderUsers(data.users);
+          break;
+        case "chat":
+          addMessage(data.name, data.message, data.time, data.name === nickname);
+          break;
+        case "system":
+          addSystem(data.message || "System message");
+          break;
+        case "notification":
+          $("toastText").textContent = data.message || "";
+          toast.show();
+          break;
+      }
+    });
+
+    ws.addEventListener("close", () => {
+      setStatus(false, "Disconnected — reconnecting…");
+      joined = false;
+      scheduleReconnect();
+    });
+
+    ws.addEventListener("error", () => {
+      setStatus(false, "Connection error");
+      // close event handles retry
+    });
+  }
+
+  function scheduleReconnect() {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(connect, reconnectDelay);
+    reconnectDelay = Math.min(reconnectDelay * 2, 15000);
+  }
+
+  function join(name) {
+    nickname = name.trim().slice(0,24) || "Guest";
+    localStorage.setItem("chat.nickname", nickname);
+    $("myName").textContent = nickname;
+    nameModal.hide();
+    if (send({type:"join", name:nickname})) joined = true;
+  }
+
+  $("nameForm").addEventListener("submit", event => {
+    event.preventDefault();
+    join($("nameInput").value);
+  });
+
+  $("changeName").addEventListener("click", () => {
+    $("nameInput").value = nickname;
+    nameModal.show();
+  });
+
+  $("chatForm").addEventListener("submit", event => {
+    event.preventDefault();
+    const input = $("messageInput");
+    const message = input.value.trim();
+    if (!message) return;
+    if (!nickname) {
+      nameModal.show();
+      return;
+    }
+    if (send({type:"chat", message})) input.value = "";
+    input.focus();
+  });
+
+  $("notifyBtn").addEventListener("click", () => notifyModal.show());
+
+  $("notifyForm").addEventListener("submit", event => {
+    event.preventDefault();
+    const message = $("notifyInput").value.trim();
+    if (message && send({type:"notify", message})) {
+      $("notifyInput").value = "";
+      notifyModal.hide();
+    }
+  });
+
+  $("themeBtn").addEventListener("click", () => {
+    document.body.classList.toggle("dark");
+    localStorage.setItem("chat.dark", document.body.classList.contains("dark") ? "1" : "0");
+  });
+
+  if (localStorage.getItem("chat.dark") === "1") document.body.classList.add("dark");
+  if (nickname) $("myName").textContent = nickname;
+  connect();
+})();
+</script>
+</body>
+</html>
